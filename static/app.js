@@ -42,6 +42,56 @@ let timelineData = []; // Store events for timeline
 let currentDateIndex = 0;
 let selectedRoadLayer = null;
 
+function hasChangeForDateIndex(idx) {
+    const todayData = timelineData[idx];
+    const yesterdayData = timelineData[idx + 1];
+    if (!yesterdayData) return false;
+
+    const pinChanged = todayData.pins.some(todayPin => {
+        return !yesterdayData.pins.some(yPin => yPin.type === todayPin.type && yPin.geom === todayPin.geom);
+    }) || yesterdayData.pins.some(yesterdayPin => {
+        return !todayData.pins.some(tPin => tPin.type === yesterdayPin.type && tPin.geom === yesterdayPin.geom);
+    });
+
+    if (pinChanged) return true;
+
+    const roadChanged = todayData.roads.some(todayRoad => {
+        const yRoad = yesterdayData.roads.find(r => r.id === todayRoad.id);
+        return !yRoad || yRoad.status !== todayRoad.status;
+    });
+
+    return roadChanged;
+}
+
+function getTodayStr() {
+    const today = new Date();
+    const year = today.getFullYear();
+    const month = String(today.getMonth() + 1).padStart(2, "0");
+    const day = String(today.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+}
+
+function getActiveDates() {
+    const showAllDates = document.getElementById("filterAllDates") ? document.getElementById("filterAllDates").checked : false;
+    const todayStr = getTodayStr();
+
+    if (showAllDates) {
+        return [...availableDates];
+    } else {
+        return availableDates.filter((dateStr, idx) => {
+            if (dateStr === todayStr) return true;
+            return hasChangeForDateIndex(idx);
+        });
+    }
+}
+
+function updateDatePickerEnabled() {
+    const dp = document.getElementById("datePicker") ? document.getElementById("datePicker")._flatpickr : null;
+    if (dp) {
+        dp.set("enable", getActiveDates());
+    }
+}
+
 function makePinHtml(pinType) {
     let pinColor = '#3498db';
     let innerHtml = 'ℹ️';
@@ -84,12 +134,15 @@ async function init() {
     timelineData = data; // Just save the whole array directly!
 
     if (availableDates.length > 0) {
-        loadDataForDate(availableDates[0]);
+        const activeDates = getActiveDates();
+        const initialDate = activeDates.includes(availableDates[0]) ? availableDates[0] : (activeDates[0] || availableDates[0]);
+
+        loadDataForDate(initialDate);
 
         flatpickr("#datePicker", {
-            enable: availableDates,
+            enable: activeDates,
             dateFormat: "Y-m-d",
-            defaultDate: availableDates[0],
+            defaultDate: initialDate,
             onChange: function(selectedDates, dateStr, instance) {
                 loadDataForDate(dateStr);
             }
@@ -238,31 +291,37 @@ function renderTimeline() {
 
     if (availableDates.length === 0) return;
 
+    const activeDates = getActiveDates();
+    if (activeDates.length === 0) return;
+
+    // Map active dates to their indices in availableDates
+    const activeIndices = activeDates.map(d => availableDates.indexOf(d)).filter(idx => idx !== -1);
+    const currentActivePos = activeIndices.indexOf(currentDateIndex);
+    const centerPos = currentActivePos !== -1 ? currentActivePos : 0;
+
     // 1. Calculate how many items can fit on screen
-    // Container width minus 32px for the container's left/right padding (16px each)
     const containerWidth = timelineContainer.clientWidth - 32;
-    // Each item is ~30px (28px min-width + 2px gap between items)
     const itemWidth = 30;
     const maxItems = Math.max(1, Math.floor(containerWidth / itemWidth));
 
-    // 2. Try to center the current date
-    let startIdx = currentDateIndex - Math.floor(maxItems / 2);
-    let endIdx = startIdx + maxItems;
+    // 2. Try to center the current date within active items
+    let startPos = centerPos - Math.floor(maxItems / 2);
+    let endPos = startPos + maxItems;
 
-    // 3. Shift the window if we hit the edges so the timeline stays completely full
-    if (startIdx < 0) {
-        startIdx = 0;
-        endIdx = Math.min(availableDates.length, maxItems);
+    // 3. Shift window if hitting edges
+    if (startPos < 0) {
+        startPos = 0;
+        endPos = Math.min(activeIndices.length, maxItems);
     }
-    if (endIdx > availableDates.length) {
-        endIdx = availableDates.length;
-        startIdx = Math.max(0, availableDates.length - maxItems);
+    if (endPos > activeIndices.length) {
+        endPos = activeIndices.length;
+        startPos = Math.max(0, activeIndices.length - maxItems);
     }
 
-    // 4. Create the array of indices to render, reversing it so older dates are on the left
+    // 4. Create array of indices to render, reversing so older dates are on left
     const windowIndices = [];
-    for(let i = startIdx; i < endIdx; i++) {
-        windowIndices.push(i);
+    for(let i = startPos; i < endPos; i++) {
+        windowIndices.push(activeIndices[i]);
     }
     windowIndices.reverse();
 
@@ -339,12 +398,53 @@ function renderTimeline() {
 }
 
 document.getElementById('btnPrev').onclick = () => {
-    if (currentDateIndex < availableDates.length - 1) loadDataForDate(availableDates[currentDateIndex + 1]);
+    const activeDates = getActiveDates();
+    const currentDate = availableDates[currentDateIndex];
+    const pos = activeDates.indexOf(currentDate);
+    if (pos !== -1 && pos < activeDates.length - 1) {
+        loadDataForDate(activeDates[pos + 1]);
+    } else if (pos === -1) {
+        // Current date not in active list: find next older active date
+        const older = activeDates.find(d => availableDates.indexOf(d) > currentDateIndex);
+        if (older) loadDataForDate(older);
+    }
 };
 
 document.getElementById('btnNext').onclick = () => {
-    if (currentDateIndex > 0) loadDataForDate(availableDates[currentDateIndex - 1]);
+    const activeDates = getActiveDates();
+    const currentDate = availableDates[currentDateIndex];
+    const pos = activeDates.indexOf(currentDate);
+    if (pos > 0) {
+        loadDataForDate(activeDates[pos - 1]);
+    } else if (pos === -1) {
+        // Current date not in active list: find next newer active date
+        const newer = [...activeDates].reverse().find(d => availableDates.indexOf(d) < currentDateIndex);
+        if (newer) loadDataForDate(newer);
+    }
 };
+
+const allDatesCheckbox = document.getElementById('filterAllDates');
+if (allDatesCheckbox) {
+    allDatesCheckbox.addEventListener('change', () => {
+        updateDatePickerEnabled();
+        const activeDates = getActiveDates();
+        const currentDate = availableDates[currentDateIndex];
+        if (!activeDates.includes(currentDate) && activeDates.length > 0) {
+            let closestDate = activeDates[0];
+            let minDiff = Math.abs(currentDateIndex - availableDates.indexOf(closestDate));
+            activeDates.forEach(d => {
+                const diff = Math.abs(currentDateIndex - availableDates.indexOf(d));
+                if (diff < minDiff) {
+                    minDiff = diff;
+                    closestDate = d;
+                }
+            });
+            loadDataForDate(closestDate);
+        } else {
+            renderTimeline();
+        }
+    });
+}
 
 document.getElementById('btnToday').onclick = () => {
     // 1. Get the actual current date
