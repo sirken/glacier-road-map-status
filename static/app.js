@@ -1,6 +1,7 @@
 const map = L.map('map', { keyboard: false }).setView([48.696, -113.718], 11);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}', {
     maxZoom: 18,
+    attribution: 'Tiles &copy; Esri &mdash; Sources: Esri, DeLorme, NAVTEQ, USGS, NPS, and the GIS User Community'
 }).addTo(map);
 
 map.on('click', function() {
